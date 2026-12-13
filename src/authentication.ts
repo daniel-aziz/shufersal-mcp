@@ -37,12 +37,24 @@ export class ShufersalAuthentication {
 
     async ensure(page: Page): Promise<{ authenticated: true; reused: boolean }> {
         const origin = new URL(this.base).origin;
-        const signedIn = async () => new URL(page.url()).origin === origin
-            && Boolean(await page.$("a[href='/online/he/my-account']"));
+        const link = "a[href='/online/he/my-account']";
+        // The account link renders shortly after DOMContentLoaded, so allow it a brief moment after each navigation.
+        const signedIn = async (settleMs = 0) => {
+            if (new URL(page.url()).origin !== origin) return false;
+            if (settleMs) await page.waitForSelector(link, { timeout: settleMs }).catch(() => undefined);
+            return Boolean(await page.$(link));
+        };
+        const settle = 5_000;
         if (await signedIn()) return { authenticated: true, reused: true };
         await page.goto(new URL("/online/he/my-account/personal-area/orders/online-orders", origin).href, { waitUntil: "domcontentloaded" });
-        if (await signedIn()) return { authenticated: true, reused: true };
+        if (await signedIn(settle)) return { authenticated: true, reused: true };
+        // The account area can answer with a transient CDN "Server Error" page while the session is still valid.
+        // Confirm on the storefront before concluding the session is gone (a signed-in user is never shown the login form).
+        await page.goto(new URL("/online/he/A", origin).href, { waitUntil: "domcontentloaded" });
+        if (await signedIn(settle)) return { authenticated: true, reused: true };
         await page.goto(new URL("/online/he/login", origin).href, { waitUntil: "domcontentloaded" });
+        // A signed-in session is redirected away from the login page; nothing is submitted in that case.
+        if (!new URL(page.url()).pathname.endsWith("/login") && await signedIn(settle)) return { authenticated: true, reused: true };
         const email = "input[name='j_username']";
         const password = "input[name='j_password']";
         let secret: Credentials | undefined;

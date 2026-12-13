@@ -37,3 +37,23 @@ test('automatic sign-in uses the provider once, reuses the session and rejects a
         await isolated.close();
     } finally {await browser.close(); await new Promise(resolve=>server.close(resolve));}
 });
+
+test('a transient CDN error page on the account area does not hide a valid session', async () => {
+    let reads=0; let submissions=0;
+    const server=createServer((req,res)=>{
+        res.setHeader('content-type','text/html; charset=utf-8');
+        if(req.url==='/submit') {submissions++;res.writeHead(500);res.end();return;}
+        if(req.url?.startsWith('/online/he/my-account/')) {res.end('<title>Server Error</title><p>Sorry, a system error occurred</p>');return;}
+        if(req.url==='/online/he/login') {res.writeHead(302,{location:'/online/he/A'});res.end();return;}
+        res.end('<a href="/online/he/my-account">Account</a>');
+    });
+    await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+    const base=`http://127.0.0.1:${server.address().port}`;
+    const browser=await puppeteer.launch({headless:true,executablePath:process.env.PUPPETEER_EXECUTABLE_PATH,args:process.env.CI?['--no-sandbox']:[]});
+    try {
+        const auth=new ShufersalAuthentication(async()=>{reads++;return {username:'x@example.test',password:'unused'};},base);
+        assert.deepEqual(await auth.ensure(await browser.newPage()),{authenticated:true,reused:true});
+        assert.equal(reads,0);assert.equal(submissions,0);
+    } finally {await browser.close(); await new Promise(resolve=>server.close(resolve));}
+});
+
